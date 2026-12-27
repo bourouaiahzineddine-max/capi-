@@ -577,13 +577,15 @@ footer{background:var(--dark);padding:4rem 2rem 2rem;border-top:1px solid rgba(1
       <div class="rv-lbl">Votre commentaire <span class="rv-req">*</span></div>
       <textarea class="rv-ta" id="rvText" placeholder="Décrivez votre expérience avec CapiXpert Paris…" maxlength="1000" rows="4"></textarea>
       <div class="rv-err" id="rvErr"></div>
-      <button class="rv-submit" onclick="submitReview()">Envoyer mon avis sur WhatsApp →</button>
+      <input type="text" id="rvSite" tabindex="-1" autocomplete="off" aria-hidden="true" style="position:absolute;left:-9999px">
+      <button class="rv-submit" id="rvBtn" onclick="submitReview()">Publier mon avis →</button>
+      <p style="margin-top:.7rem;font-size:.76rem;color:#777;line-height:1.5">Votre prénom, votre ville et votre avis seront visibles sur le site.</p>
     </div>
     <div class="rv-ok" id="rvOk">
-      <div class="rv-ok-icon">💬</div>
-      <div class="rv-ok-ttl">Dernière étape</div>
-      <div class="rv-ok-sub">Appuyez sur « Envoyer » dans WhatsApp pour nous transmettre votre avis. Il sera affiché sur le site après réception.</div>
-      <a class="rv-cta-btn" id="rvWa" href="https://wa.me/33774037057" target="_blank" rel="noopener" style="margin-top:1rem;text-decoration:none">Ouvrir WhatsApp</a>
+      <div class="rv-ok-icon" id="rvOkIcon">🎉</div>
+      <div class="rv-ok-ttl" id="rvOkTtl">Merci pour votre avis !</div>
+      <div class="rv-ok-sub" id="rvOkSub">Il est maintenant visible sur le site.</div>
+      <a class="rv-cta-btn" id="rvWa" href="https://wa.me/33774037057" target="_blank" rel="noopener" style="display:none;margin-top:1rem;text-decoration:none">Ouvrir WhatsApp</a>
     </div>
   </div>
 </div>
@@ -774,7 +776,7 @@ footer{background:var(--dark);padding:4rem 2rem 2rem;border-top:1px solid rgba(1
         <p style="margin-bottom:.8rem">Votre avis écrit sur ce site ne nous est pas parvenu. Voulez-vous nous l'envoyer ?</p>
         <button class="rv-cta-btn" onclick="reprendreAvis()">Envoyer mon avis</button>
       </div>
-      <p style="margin-bottom:1.1rem"><a href="https://www.facebook.com/profile.php?id=61578472477922&amp;sk=reviews" target="_blank" rel="noopener" style="color:#7a6020;font-weight:700">Voir nos avis sur Facebook</a></p>
+      <p style="margin-bottom:1.1rem"><a href="https://www.facebook.com/profile.php?id=61578472477922&amp;sk=reviews" target="_blank" rel="noopener" style="color:#7a6020;font-weight:700">Voir nos avis</a></p>
       <button class="rv-cta-btn" onclick="openReviewForm()">✍ Laisser un avis</button>
     </div>
   </div>
@@ -1396,7 +1398,11 @@ function pickStar(n){
   document.querySelectorAll('.rv-s').forEach((s,i)=>s.classList.toggle('on',i<n));
 }
 
-function submitReview(){
+// Adresse du service qui enregistre les avis (site-avis/Code.gs). Vide : envoi par WhatsApp.
+const AVIS_API = '';
+if(!AVIS_API) document.getElementById('rvBtn').textContent = 'Envoyer mon avis sur WhatsApp →';
+
+async function submitReview(){
   const name = document.getElementById('rvName').value.trim();
   const city = document.getElementById('rvCity').value.trim();
   const text = document.getElementById('rvText').value.trim();
@@ -1405,15 +1411,70 @@ function submitReview(){
   if(!name){ errEl.textContent='Veuillez entrer votre prénom.'; return; }
   if(text.length < 10){ errEl.textContent='Le commentaire doit faire au moins 10 caractères.'; return; }
   errEl.textContent='';
+  if(AVIS_API){
+    const btn = document.getElementById('rvBtn');
+    if(btn.disabled) return;
+    btn.disabled = true; btn.textContent = 'Publication…';
+    const avis = {prenom:name, ville:city, note:_rvStars, texte:text, site:document.getElementById('rvSite').value};
+    try{
+      // text/plain : requête simple, acceptée par Google Apps Script
+      const rep = await fetch(AVIS_API,{method:'POST', headers:{'Content-Type':'text/plain;charset=utf-8'}, body:JSON.stringify(avis), signal:AbortSignal.timeout(20000)});
+      const res = await rep.json();
+      if(!res.ok){ errEl.textContent = res.erreur || "Votre avis n'a pas pu être publié. Réessayez."; return; }
+    }catch(e){
+      errEl.textContent = "Connexion impossible : votre avis n'est pas publié. Réessayez."; return;
+    }finally{ btn.disabled = false; btn.textContent = 'Publier mon avis →'; }
+    data.testimonials.unshift(versAvis({...avis, date:new Date().toLocaleDateString('fr-FR')}, 'laissé sur le site'));
+    refreshTestis();
+    finAvis();
+    return;
+  }
   const msg = `Bonjour CapiXpert Paris, voici mon avis pour le site :\n\nNote : ${_rvStars}/5\nPrénom : ${name}${city ? `\nVille : ${city}` : ''}\nAvis : ${text}\n\nJ'accepte qu'il soit publié sur capixpert.com.`;
   const url = 'https://wa.me/33774037057?text='+encodeURIComponent(msg);
-  document.getElementById('rvWa').href = url;
+  const wa = document.getElementById('rvWa'); wa.href = url; wa.style.display = '';
+  document.getElementById('rvOkIcon').textContent = '💬';
+  document.getElementById('rvOkTtl').textContent = 'Dernière étape';
+  document.getElementById('rvOkSub').textContent = 'Appuyez sur « Envoyer » dans WhatsApp. Votre avis sera affiché sur le site après réception.';
+  finAvis();
+  window.open(url,'_blank');
+}
+
+function finAvis(){
   document.getElementById('rvForm').style.display='none';
   document.getElementById('rvOk').style.display='block';
   avisNonEnvoyes = [];
   localStorage.setItem('cx_avis_attente','[]');
   document.getElementById('avisAttente').style.display='none';
-  window.open(url,'_blank');
+}
+
+/* Reconstruit le carrousel avec une grille neuve (l'ancien défilement automatique s'arrête d'agir) */
+function refreshTestis(){
+  const g = document.getElementById('testiGrid'), w = g.closest('.carousel-wrap');
+  if(w){
+    const pts = w.nextElementSibling;
+    if(pts && pts.classList.contains('car-dots')) pts.remove();
+    w.replaceWith(g.cloneNode(false));
+  }
+  renderTestis();
+}
+
+const netAvis = v => String(v ?? '').replace(/[<>"&]/g,'').trim();
+const versAvis = (a, source) => ({
+  name:netAvis(a.prenom), location:netAvis(a.ville), source, date:netAvis(a.date),
+  stars:a.note ? Math.min(5,Math.max(1,Math.round(Number(a.note)) || 5)) : 0, text:netAvis(a.texte)
+});
+
+/* Avis publiés par les clients : ajoutés dès que le service répond, sans retarder la page */
+async function loadAvisDirects(){
+  if(!AVIS_API) return;
+  try{
+    const res = await (await fetch(AVIS_API,{signal:AbortSignal.timeout(15000)})).json();
+    const vus = new Set(data.testimonials.map(t=>t.name+t.text));
+    const liste = (res.avis || []).filter(a=>a.prenom && a.texte).map(a=>versAvis(a,'laissé sur le site')).filter(t=>!vus.has(t.name+t.text));
+    if(!liste.length) return;
+    data.testimonials = liste.concat(data.testimonials);
+    refreshTestis();
+  }catch(e){ console.warn('Avis directs indisponibles', e); }
 }
 
 /* Ancien avis resté dans le navigateur du client : on préremplit le formulaire */
@@ -1431,11 +1492,7 @@ async function loadAvis(){
   if(avisNonEnvoyes.length) document.getElementById('avisAttente').style.display='block';
   try{
     const rep = await fetch('avis.json',{cache:'no-cache', signal:AbortSignal.timeout(3000)}); if(!rep.ok) return;
-    const net = v => String(v ?? '').replace(/[<>"&]/g,'').trim();
-    const liste = (await rep.json()).filter(a=>a && a.prenom && a.texte).map(a=>({
-      name:net(a.prenom), location:net(a.ville), source:net(a.source) || 'WhatsApp',
-      date:net(a.date), stars:a.note ? Math.min(5,Math.max(1,Math.round(Number(a.note)) || 5)) : 0, text:net(a.texte)
-    }));
+    const liste = (await rep.json()).filter(a=>a && a.prenom && a.texte).map(a=>versAvis(a, netAvis(a.source) || 'client'));
     if(!liste.length) return;
     data.testimonials = liste.concat(data.testimonials);
   }catch(e){ console.warn('avis.json illisible', e); }
@@ -2198,7 +2255,7 @@ document.querySelectorAll('a[href^="#"]').forEach(a=>{
    ============================================================ */
 renderProducts();
 renderBA();
-loadAvis().finally(renderTestis); // avis.json d'abord, puis affichage
+loadAvis().finally(()=>{ renderTestis(); loadAvisDirects(); }); // avis.json d'abord, puis affichage
 initCarousel(document.querySelector('#avantages .av-grid'));
 applyHeroBg();
 setLang(lang);
